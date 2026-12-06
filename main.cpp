@@ -14,12 +14,16 @@
 #include <strsafe.h>
 #include <algorithm>
 #include <cwchar>
+#include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 #include "timer.hpp"
 #include "settings_store.hpp"
 #include "startup.hpp"
 #include "theme.hpp"
+#include "updater.hpp"
 #include "resource.h"
 
 namespace {
@@ -32,6 +36,10 @@ constexpr wchar_t RestCardClass[] = L"RestCue.RestCard";
 constexpr wchar_t SliderClass[] = L"RestCue.OpacitySlider";
 constexpr wchar_t Title[] = L"RestCue · 休息提醒";
 constexpr UINT TrayMessage = WM_APP + 1;
+constexpr UINT UpdateResultMessage = WM_APP + 2;
+constexpr wchar_t UpdateTitle[] = L"RestCue · 检查更新";
+constexpr wchar_t UpdateLinkIdle[] = L"v" RESTCUE_VERSION_WSTR L" · 检查更新";
+constexpr wchar_t UpdateLinkBusy[] = L"v" RESTCUE_VERSION_WSTR L" · 检查中...";
 constexpr UINT_PTR TickId = 1;
 constexpr DWORD MainStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 constexpr DWORD MainExStyle = WS_EX_CONTROLPARENT;
@@ -82,9 +90,13 @@ struct AppState {
 
     bool fittingWindow = false;
     bool restoreSettingsAfterRest = false;
+    bool checkingUpdate = false;
     ULONGLONG overlayStarted = 0;
     std::uint64_t lastOverlayFrame = 0;
     std::wstring lastStatus;
+    std::shared_ptr<restcue::UpdateCancelToken> updateCancel;
+    std::thread updateThread;
+    std::optional<restcue::UpdateCheckResult> pendingUpdateResult;
 };
 
 AppState app;
@@ -203,6 +215,22 @@ void fitMainWindow(HWND hwnd, UINT dpi, const RECT* suggested) {
         RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME | RDW_UPDATENOW);
 }
 
+void centerMainWindow(HWND hwnd) {
+    if (!hwnd) return;
+    RECT windowRect{};
+    if (!GetWindowRect(hwnd, &windowRect)) return;
+    const int width = windowRect.right - windowRect.left;
+    const int height = windowRect.bottom - windowRect.top;
+    HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!monitor || !GetMonitorInfoW(monitor, &info)) return;
+    const RECT& work = info.rcWork;
+    const int x = std::max<int>(work.left, work.left + ((work.right - work.left) - width) / 2);
+    const int y = std::max<int>(work.top, work.top + ((work.bottom - work.top) - height) / 2);
+    SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 LRESULT CALLBACK childDpiProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR) {
     // Per-monitor v2 asks DefWindowProc to rescale child windows after the parent has
     // already placed them. Swallow that so a monitor change cannot shift the controls
@@ -319,6 +347,7 @@ void createControls() {
     add(L"BUTTON", L"开机自启", Startup, layout::Startup, WS_TABSTOP | BS_AUTOCHECKBOX);
     add(L"BUTTON", L"关闭时最小化到托盘", CloseMinimizes, layout::CloseMinimizes, WS_TABSTOP | BS_AUTOCHECKBOX);
     add(L"BUTTON", L"强制休息", ForceRest, layout::ForceRest, WS_TABSTOP | BS_AUTOCHECKBOX);
+    add(L"BUTTON", UpdateLinkIdle, CheckUpdate, layout::CheckUpdate, buttonStyle);
     add(L"BUTTON", L"保存", Apply, layout::Apply, buttonStyle);
     add(L"BUTTON", L"暂停", Toggle, layout::Pause, buttonStyle);
     add(L"BUTTON", L"立即休息", RestNow, layout::Rest, buttonStyle);
@@ -422,6 +451,8 @@ void trayMenu() {
     AppendMenuW(menu, MF_STRING | (phase == restcue::Phase::Resting && !boxChecked(ForceRest) ? 0 : MF_GRAYED),
                 Skip, L"跳过本次休息");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (app.checkingUpdate ? MF_GRAYED : 0), CheckUpdate,
+                app.checkingUpdate ? L"检查更新中..." : L"检查更新");
     AppendMenuW(menu, MF_STRING, Exit, L"退出");
     POINT point{};
     GetCursorPos(&point);
@@ -500,6 +531,75 @@ void showOverlays() {
     // Shade opacity follows the user's setting; the separate card stays readable.
 }
 
+void openReleaseUrl(const std::wstring& url) {
+    const std::wstring target = restcue::isSafeReleaseUrl(url) ? url : std::wstring(restcue::ReleasesPageUrl);
+    ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void presentUpdateResult(const restcue::UpdateCheckResult& result) {
+    HWND owner = (app.mainWindow && IsWindowVisible(app.mainWindow)) ? app.mainWindow : nullptr;
+    const UINT topFlag = owner ? 0 : MB_SETFOREGROUND;
+    switch (result.status) {
+    case restcue::UpdateStatus::UpdateAvailable: {
+        std::wstring msg = L"发现新版本 " + result.latest.tagName +
+            L"（当前版本 " + result.currentVersion + L"）";
+        const auto notes = restcue::formatReleaseNotes(result.latest.body);
+        if (!notes.empty()) {
+            msg += L"\n\n更新说明：\n" + notes;
+        }
+        msg += L"\n\n是否前往 GitHub 发布页面下载最新版本？";
+        if (MessageBoxW(owner, msg.c_str(), UpdateTitle, MB_YESNO | MB_ICONINFORMATION | topFlag) == IDYES) {
+            openReleaseUrl(result.latest.htmlUrl);
+        }
+        break;
+    }
+    case restcue::UpdateStatus::UpToDate: {
+        const std::wstring msg = L"当前已是最新版本（" + result.currentVersion + L"）。";
+        MessageBoxW(owner, msg.c_str(), UpdateTitle, MB_OK | MB_ICONINFORMATION | topFlag);
+        break;
+    }
+    case restcue::UpdateStatus::NoRelease: {
+        const std::wstring msg = L"当前仓库尚未发布正式版本（当前版本 " + result.currentVersion +
+            L"）。\n\n是否打开 GitHub 发布页面查看？";
+        if (MessageBoxW(owner, msg.c_str(), UpdateTitle, MB_YESNO | MB_ICONINFORMATION | topFlag) == IDYES) {
+            openReleaseUrl(restcue::ReleasesPageUrl);
+        }
+        break;
+    }
+    case restcue::UpdateStatus::Error:
+    default: {
+        const std::wstring msg = L"检查更新失败：" + result.errorMessage +
+            L"\n\n是否手动打开 GitHub 发布页面查看？";
+        if (MessageBoxW(owner, msg.c_str(), UpdateTitle, MB_YESNO | MB_ICONWARNING | topFlag) == IDYES) {
+            openReleaseUrl(restcue::ReleasesPageUrl);
+        }
+        break;
+    }
+    }
+}
+
+void startUpdateCheck() {
+    if (app.checkingUpdate || !app.mainWindow) return;
+    if (app.updateThread.joinable()) app.updateThread.join();
+    app.checkingUpdate = true;
+    app.pendingUpdateResult.reset();
+    if (HWND btn = GetDlgItem(app.mainWindow, CheckUpdate)) {
+        SetWindowTextW(btn, UpdateLinkBusy);
+        EnableWindow(btn, FALSE);
+        InvalidateRect(btn, nullptr, FALSE);
+    }
+    auto token = std::make_shared<restcue::UpdateCancelToken>();
+    app.updateCancel = token;
+    HWND target = app.mainWindow;
+    app.updateThread = std::thread([target, token]() {
+        auto* result = new restcue::UpdateCheckResult(
+            restcue::checkForUpdatesOnline(RESTCUE_VERSION_WSTR, token.get()));
+        if (token->cancelled() || !PostMessageW(target, UpdateResultMessage, 0, reinterpret_cast<LPARAM>(result))) {
+            delete result;
+        }
+    });
+}
+
 void refresh() {
     const auto now = GetTickCount64();
     app.timer.tick(now);
@@ -553,6 +653,11 @@ void refresh() {
         EnableWindow(GetDlgItem(app.mainWindow, Toggle), canPause);
     if ((IsWindowEnabled(GetDlgItem(app.mainWindow, Skip)) != FALSE) != canSkip)
         EnableWindow(GetDlgItem(app.mainWindow, Skip), canSkip);
+    if (phase != restcue::Phase::Resting && app.pendingUpdateResult.has_value()) {
+        auto pending = std::move(*app.pendingUpdateResult);
+        app.pendingUpdateResult.reset();
+        presentUpdateResult(pending);
+    }
 }
 
 void command(int id) {
@@ -595,6 +700,9 @@ void command(int id) {
         app.settings.forceRest = boxChecked(ForceRest);
         app.settingsStore.save(app.settings);
         for (HWND card : app.restCards) InvalidateRect(card, nullptr, FALSE);
+        return;
+    case CheckUpdate:
+        startUpdateCheck();
         return;
     case Open: showMain(); break;
     case Exit: DestroyWindow(app.mainWindow); return;
@@ -664,10 +772,23 @@ void paintButton(HDC dc, int width, int height, LPARAM param) {
     const bool pressed = (item->state & ODS_SELECTED) != 0;
     const bool focus = (item->state & ODS_FOCUS) != 0;
     const bool enabled = !(item->state & ODS_DISABLED);
-    if (item->id == IncreaseWork || item->id == DecreaseWork)
+    if (item->id == IncreaseWork || item->id == DecreaseWork) {
         restcue::theme::stepper(dc, rect, item->id == IncreaseWork, enabled, pressed, hover, focus);
-    else
+    } else if (item->id == CheckUpdate) {
+        bool copiedParent = false;
+        if (app.mainCache.surface.dc() && app.mainWindow) {
+            POINT origin{0, 0};
+            MapWindowPoints(item->hwnd, app.mainWindow, &origin, 1);
+            if (origin.x >= 0 && origin.y >= 0 &&
+                origin.x + width <= app.mainCache.width && origin.y + height <= app.mainCache.height) {
+                BitBlt(dc, 0, 0, width, height, app.mainCache.surface.dc(), origin.x, origin.y, SRCCOPY);
+                copiedParent = true;
+            }
+        }
+        restcue::theme::linkButton(dc, rect, item->label, enabled, pressed, hover, focus, !copiedParent);
+    } else {
         restcue::theme::button(dc, rect, item->label, item->id == Apply, enabled, pressed, hover, focus);
+    }
 }
 
 void drawButton(const DRAWITEMSTRUCT& item) {
@@ -697,6 +818,10 @@ LRESULT CALLBACK buttonProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     const int controlId = GetDlgCtrlID(hwnd);
     const bool customCheck = controlId == Startup || controlId == CloseMinimizes || controlId == ForceRest;
     if (message == WM_ERASEBKGND) return 1;
+    if (controlId == CheckUpdate && message == WM_SETCURSOR && IsWindowEnabled(hwnd)) {
+        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+        return TRUE;
+    }
     if (customCheck && message == WM_PAINT) {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
@@ -924,6 +1049,25 @@ LRESULT CALLBACK mainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK || lParam == NIN_KEYSELECT) showMain();
         else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) trayMenu();
         return 0;
+    case UpdateResultMessage: {
+        std::unique_ptr<restcue::UpdateCheckResult> result(
+            reinterpret_cast<restcue::UpdateCheckResult*>(lParam));
+        if (app.updateThread.joinable()) app.updateThread.join();
+        app.checkingUpdate = false;
+        app.updateCancel.reset();
+        if (HWND btn = GetDlgItem(hwnd, CheckUpdate)) {
+            SetWindowTextW(btn, UpdateLinkIdle);
+            EnableWindow(btn, TRUE);
+            InvalidateRect(btn, nullptr, FALSE);
+        }
+        if (!result) return 0;
+        if (app.timer.phase() == restcue::Phase::Resting) {
+            app.pendingUpdateResult = std::move(*result);
+        } else {
+            presentUpdateResult(*result);
+        }
+        return 0;
+    }
     case WM_SIZE:
         if (wParam == SIZE_MINIMIZED) app.restoreSettingsAfterRest = false;
         if (wParam == SIZE_MINIMIZED && app.trayVisible) ShowWindow(hwnd, SW_HIDE);
@@ -971,6 +1115,10 @@ LRESULT CALLBACK mainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     case WM_DESTROY:
         app.restoreSettingsAfterRest = false;
+        if (app.updateCancel) app.updateCancel->cancel();
+        if (app.updateThread.joinable()) app.updateThread.join();
+        app.updateCancel.reset();
+        app.pendingUpdateResult.reset();
         KillTimer(hwnd, TickId);
         hideOverlays();
         app.mainCache.surface.clear();
@@ -1046,19 +1194,34 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR commandLine, int showC
     RECT rect{0, 0, scaled(static_cast<int>(restcue::theme::MainWidth), dpi),
                     scaled(static_cast<int>(restcue::theme::MainHeight), dpi)};
     adjustWindowForDpi(rect, dpi);
+    const int initialWidth = rect.right - rect.left;
+    const int initialHeight = rect.bottom - rect.top;
+    int initialX = CW_USEDEFAULT, initialY = CW_USEDEFAULT;
+    POINT cursor{};
+    HMONITOR startMonitor = GetCursorPos(&cursor)
+        ? MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY)
+        : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO monitorInfo{};
+    monitorInfo.cbSize = sizeof(monitorInfo);
+    if (startMonitor && GetMonitorInfoW(startMonitor, &monitorInfo)) {
+        const RECT& work = monitorInfo.rcWork;
+        initialX = std::max<int>(work.left, work.left + ((work.right - work.left) - initialWidth) / 2);
+        initialY = std::max<int>(work.top, work.top + ((work.bottom - work.top) - initialHeight) / 2);
+    }
     HWND hwnd = CreateWindowExW(MainExStyle, MainClass, Title, MainStyle,
-        CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
+        initialX, initialY, initialWidth, initialHeight,
         nullptr, nullptr, app.instance, nullptr);
     if (!hwnd) {
         MessageBoxW(nullptr, L"无法创建主窗口或计时器。", Title, MB_OK | MB_ICONERROR);
         CloseHandle(mutex);
         return 1;
     }
+    fitMainWindow(hwnd, dpiFor(hwnd), nullptr);
+    centerMainWindow(hwnd);
     if (!(startInTray && app.trayVisible)) {
         ShowWindow(hwnd, showCommand);
         UpdateWindow(hwnd);
     }
-    fitMainWindow(hwnd, dpiFor(hwnd), nullptr);
     MSG message{};
     BOOL result;
     while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {

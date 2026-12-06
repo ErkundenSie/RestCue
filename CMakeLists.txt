@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(RestCue VERSION 2.7 LANGUAGES CXX)
+project(RestCue VERSION 2.8.0 LANGUAGES CXX)
 
 if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build configuration" FORCE)
@@ -40,6 +40,9 @@ if(WIN32)
         restcue_add_win32_tool(overlay_tests tests/overlay_tests.cpp gdiplus gdi32 user32)
         add_test(NAME overlay_tests COMMAND overlay_tests)
 
+        restcue_add_win32_tool(updater_tests tests/updater_tests.cpp winhttp)
+        add_test(NAME updater_tests COMMAND updater_tests)
+
         restcue_add_win32_tool(render_preview tools/render_preview.cpp gdiplus gdi32 user32)
     endif()
 
@@ -49,13 +52,14 @@ if(WIN32)
         settings_store.hpp
         startup.hpp
         theme.hpp
+        updater.hpp
         resource.h
         restcue.rc
     )
     target_include_directories(RestCue PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_features(RestCue PRIVATE cxx_std_17)
     target_compile_definitions(RestCue PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
-    target_link_libraries(RestCue PRIVATE user32 gdi32 shell32 ole32 gdiplus comctl32 dwmapi advapi32)
+    target_link_libraries(RestCue PRIVATE user32 gdi32 shell32 ole32 gdiplus comctl32 dwmapi advapi32 winhttp)
     if(MSVC)
         target_compile_options(RestCue PRIVATE /W4 /utf-8 /permissive-)
         target_link_options(RestCue PRIVATE "/MANIFEST:NO")

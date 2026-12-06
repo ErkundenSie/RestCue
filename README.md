@@ -31,7 +31,7 @@
 - **托盘与开机自启**：支持收起到托盘、当前用户登录后自动启动，以及自定义关闭窗口的行为。
 - **灵活的休息控制**：支持暂停、继续、跳过，也可启用禁止提前跳过的强制休息模式。
 - **便携配置**：优先在程序旁保存设置，目录不可写时回退到当前用户目录。
-- **本地运行**：不联网，不注册全局快捷键，不拦截键盘，不修改系统亮度或屏幕色温。
+- **按需检查更新**：可在设置页或托盘菜单手动检查 GitHub Releases 最新版本；平时不主动联网，不注册全局快捷键，不拦截键盘，不修改系统亮度或屏幕色温。
 
 > RestCue 是休息提醒工具，不是系统锁屏工具，不保证覆盖 Windows 安全桌面或独占全屏程序。
 
@@ -61,7 +61,7 @@ build\Release\RestCue.exe
 
 `build.bat` 会编译程序、嵌入图标资源并运行单元测试。编译产物统一放在 `build\Release\`，不会复制到项目根目录。
 
-首次运行默认每工作 **45 分钟**，休息 **5 分钟**，启动后即开始计时；已有配置时会恢复保存的参数，但不会恢复上次剩余时间。
+首次运行默认每工作 **30 分钟**，休息 **10 秒**，启动后即开始计时；已有配置时会恢复保存的参数，但不会恢复上次剩余时间。
 
 > 更新程序前，请先从托盘菜单退出旧实例。RestCue 采用单实例机制，再次启动只会唤起已运行的程序，不会替换旧进程。
 
@@ -79,6 +79,7 @@ build\Release\RestCue.exe
 | 暂停 / 继续 | 保留剩余时间；暂停休息时会隐藏遮罩 |
 | 跳过休息 | 在休息浮窗上右键单击，或使用设置页 / 托盘菜单中的“跳过休息” |
 | 强制休息 | 启用后，休息期间不能通过暂停或跳过操作提前结束 |
+| 检查更新 | 手动查询 GitHub Releases 最新版本，发现新版本后可一键打开发布页面下载 |
 
 ### 休息与托盘行为
 
@@ -105,8 +106,8 @@ build\Release\RestCue.exe
 
 ```ini
 [Timer]
-WorkMinutes=45
-RestSeconds=300
+WorkMinutes=30
+RestSeconds=10
 Opacity=70
 LaunchAtStartup=0
 CloseMinimizes=1
@@ -141,11 +142,12 @@ ctest --test-dir build -C Release --output-on-failure
 | `tests/settings_tests.cpp` | 配置保存与加载、目录不可写回退、旧配置兼容、中文路径 |
 | `tests/startup_tests.cpp` | 开机自启命令生成、快捷方式回退与清理逻辑 |
 | `tests/overlay_tests.cpp` | 透明像素、圆环配色与线宽、DPI 定位、文案切换、提示层级 |
+| `tests/updater_tests.cpp` | 版本号解析与比较、GitHub Release JSON 解析、限流回退与安全链接校验 |
 | `tests/gui_smoke.ps1` | 真实窗口交互、设置恢复、遮罩、托盘与单实例行为 |
 | `tests/icon_resources.ps1` | EXE 内嵌图标资源 |
 | `tests/tray_menu.ps1` | 真实托盘菜单的项目与文案 |
 
-`build.bat` 会自动运行前四组测试；使用 CMake 时，可通过上面的 `ctest` 命令运行。
+`build.bat` 会自动运行前五组测试；使用 CMake 时，可通过上面的 `ctest` 命令运行。
 
 编译后，可在项目根目录运行图标验证和界面测试：
 
@@ -174,7 +176,8 @@ RestCue/
 ├── timer.hpp                # 计时状态机与淡入淡出计算
 ├── settings_store.hpp       # 配置校验、读写、回退与旧版兼容
 ├── startup.hpp              # 开机自启注册表与快捷方式管理
-├── resource.h               # 资源标识
+├── updater.hpp              # 版本比较与 GitHub Releases 检查更新
+├── resource.h               # 资源与版本标识
 ├── restcue.rc               # 图标与版本资源
 ├── restcue.manifest         # Windows 应用清单
 ├── build.bat                # Windows 构建与单元测试入口

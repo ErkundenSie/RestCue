@@ -172,7 +172,7 @@ try {
     Check ($client.Right -eq [Math]::Round(800 * 0.78 * $dpi / 96, [MidpointRounding]::AwayFromZero)) 'settings window uses compact width at current DPI'
     Check ($client.Bottom -eq [Math]::Round(532 * 0.78 * $dpi / 96, [MidpointRounding]::AwayFromZero)) 'settings window uses compact height at current DPI'
     Check ([RestCueSmoke]::GetDlgItem($main, 205) -eq [IntPtr]::Zero) 'footer tray button is removed'
-    $controls = [int[]]@(101,102,103,104,105,201,202,203,204,206,207,208,211,212)
+    $controls = [int[]]@(101,102,103,104,105,201,202,203,204,206,207,208,209,211,212)
     Check ([RestCueSmoke]::ControlsFit($main, $controls)) 'all controls fit the compact window'
     Check ([RestCueSmoke]::NoOverlaps($main, $controls)) 'setting inputs and buttons do not overlap'
     Check ([RestCueSmoke]::SteppersBalanced($main)) 'minute arrows are inset and vertically balanced'

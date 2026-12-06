@@ -4,8 +4,8 @@ IDI_RESTCUE ICON "assets/restcue.ico"
 1 24 "restcue.manifest"
 
 1 VERSIONINFO
-FILEVERSION 2,7,0,0
-PRODUCTVERSION 2,7,0,0
+FILEVERSION RESTCUE_VERSION_MAJOR,RESTCUE_VERSION_MINOR,RESTCUE_VERSION_PATCH,0
+PRODUCTVERSION RESTCUE_VERSION_MAJOR,RESTCUE_VERSION_MINOR,RESTCUE_VERSION_PATCH,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "RestCue\0"
             VALUE "FileDescription", "RestCue - Eye Rest Reminder\0"
-            VALUE "FileVersion", "2.7.0\0"
+            VALUE "FileVersion", RESTCUE_VERSION_STR "\0"
             VALUE "InternalName", "RestCue\0"
             VALUE "OriginalFilename", "RestCue.exe\0"
             VALUE "ProductName", "RestCue\0"
-            VALUE "ProductVersion", "2.7.0\0"
+            VALUE "ProductVersion", RESTCUE_VERSION_STR "\0"
         END
     END
     BLOCK "VarFileInfo"

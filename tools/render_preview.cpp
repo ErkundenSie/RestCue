@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../theme.hpp"
+#include "../resource.h"
 #include <cstdio>
 
 bool save(restcue::theme::Surface& surface, const wchar_t* path) {
@@ -29,17 +30,17 @@ int main() {
     ReleaseDC(nullptr, screen);
     {
         Gdiplus::Graphics g(main.dc());
-        mainPanel(g, scale, L"工作中 · 距离休息", L"16:15", true);
+        mainPanel(g, scale, L"工作中 · 距离休息", L"29:45", true);
         g.ScaleTransform(scale, scale);
         auto number = [&](const wchar_t* label, layout::Placement p) {
             text(g, label, Gdiplus::RectF(static_cast<float>(p.x), static_cast<float>(p.y),
                  static_cast<float>(p.width), static_cast<float>(p.height)), 21.3f,
                  opaque(Foreground), false, Gdiplus::StringAlignmentCenter);
         };
-        number(L"20", layout::Work);
-        number(L"5", layout::RestMinutes);
-        number(L"0", layout::RestSeconds);
-        number(L"55", layout::OpacityValue);
+        number(L"30", layout::Work);
+        number(L"0", layout::RestMinutes);
+        number(L"10", layout::RestSeconds);
+        number(L"70", layout::OpacityValue);
     }
     auto child = [&](layout::Placement p, const wchar_t* label, bool primary, bool enabled) {
         Surface part;
@@ -70,6 +71,16 @@ int main() {
     check(layout::Startup, L"开机自启", false);
     check(layout::CloseMinimizes, L"关闭时最小化到托盘", true);
     check(layout::ForceRest, L"强制休息", false);
+    {
+        Surface part;
+        const auto p = layout::CheckUpdate;
+        const int width = pixel(p.width), height = pixel(p.height);
+        part.resize(main.dc(), width, height);
+        BitBlt(part.dc(), 0, 0, width, height, main.dc(), pixel(p.x), pixel(p.y), SRCCOPY);
+        linkButton(part.dc(), Gdiplus::RectF(0, 0, static_cast<float>(width), static_cast<float>(height)),
+                   L"v" RESTCUE_VERSION_WSTR L" · 检查更新", true, false, false, false, false);
+        BitBlt(main.dc(), pixel(p.x), pixel(p.y), width, height, part.dc(), 0, 0, SRCCOPY);
+    }
     child(layout::Apply, L"保存", true, true);
     child(layout::Pause, L"暂停", false, true);
     child(layout::Rest, L"立即休息", false, true);

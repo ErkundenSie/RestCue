@@ -17,8 +17,8 @@ struct Settings {
     static constexpr unsigned MaxRestSecondsPart = 59;
     static constexpr unsigned MinOpacity = 10, MaxOpacity = 95;
 
-    unsigned workMinutes = 45;
-    unsigned restSeconds = 300;
+    unsigned workMinutes = 30;
+    unsigned restSeconds = 10;
     unsigned opacity = 70;
     bool launchAtStartup = false;
     bool closeMinimizes = true;

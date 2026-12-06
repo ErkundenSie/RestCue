@@ -28,7 +28,7 @@ namespace controlId {
 inline constexpr int WorkEdit = 101, RestMinEdit = 102, RestSecEdit = 103;
 inline constexpr int OpacityEdit = 104, OpacitySlider = 105;
 inline constexpr int Apply = 201, Toggle = 202, RestNow = 203, Skip = 204;
-inline constexpr int Startup = 206, CloseMinimizes = 207, ForceRest = 208;
+inline constexpr int Startup = 206, CloseMinimizes = 207, ForceRest = 208, CheckUpdate = 209;
 inline constexpr int IncreaseWork = 211, DecreaseWork = 212;
 inline constexpr int Status = 301, Open = 302, Exit = 303, Stop = 304;
 } // namespace controlId
@@ -39,6 +39,7 @@ inline constexpr Placement Work{241, 199, 52, 30}, WorkUp{298, 196, 18, 16}, Wor
 inline constexpr Placement RestMinutes{560, 199, 42, 30}, RestSeconds{662, 199, 42, 30};
 inline constexpr Placement OpacityTrack{290, 333, 326, 28}, OpacityValue{650, 333, 52, 30};
 inline constexpr Placement Startup{40, 410, 140, 32}, CloseMinimizes{190, 410, 230, 32}, ForceRest{430, 410, 150, 32};
+inline constexpr Placement CheckUpdate{190, 17, 164, 28};
 inline constexpr Placement Apply{32, 452, 218, 48}, Pause{262, 452, 158, 48};
 inline constexpr Placement Rest{432, 452, 158, 48}, Skip{602, 452, 166, 48};
 } // namespace settingsLayout
@@ -187,7 +188,7 @@ inline void mainPanel(Gdiplus::Graphics& g, float scale, const std::wstring& pha
     const Color card = opaque(CardBackground), edge(255, 218, 224, 215);
     const Color input = opaque(EditBackground), accent = opaque(Accent);
 
-    text(g, L"RESTCUE  /  休息提醒", RectF(32, 20, 400, 22), 14.5f, Color(255, 83, 119, 102));
+    text(g, L"RESTCUE  /  休息提醒", RectF(32, 20, 160, 22), 14.5f, Color(255, 83, 119, 102));
     text(g, L"给眼睛放个假", RectF(32, 46, 490, 42), 30, ink, true);
     text(g, L"安排好专注，也给眼睛一点留白。", RectF(33, 91, 480, 24), 16.5f, muted);
 
@@ -306,6 +307,28 @@ inline void button(HDC dc, Gdiplus::RectF bounds, const std::wstring& label, boo
     text(g, label, r, 17 * scale,
          !enabled ? Color(255, 141, 152, 141) : primary ? Color(255, 251, 254, 252) : opaque(Foreground),
          primary, StringAlignmentCenter);
+}
+
+inline void linkButton(HDC dc, Gdiplus::RectF bounds, const std::wstring& label,
+                       bool enabled, bool pressed, bool hover, bool focus, bool clearBackground = true) {
+    using namespace Gdiplus;
+    Graphics g(dc);
+    setup(g);
+    if (clearBackground) g.Clear(opaque(Background));
+    const float scale = bounds.Height / 28.0f;
+    RectF r(1.0f, 1.0f, bounds.Width - 2.0f, bounds.Height - 2.0f);
+    if (enabled && (pressed || hover || focus)) {
+        const Color fill = pressed ? Color(210, 219, 232, 222)
+                         : hover   ? Color(180, 230, 240, 232)
+                                   : Color(0, 0, 0, 0);
+        const Color border = focus ? opaque(Accent) : Color(0, 0, 0, 0);
+        box(g, r, 7 * scale, fill, fill, border, focus ? 1.2f : 0.0f);
+    }
+    const Color fg = !enabled           ? Color(255, 141, 152, 141)
+                   : (hover || pressed) ? opaque(Accent)
+                                        : Color(255, 83, 119, 102);
+    RectF textArea(r.X + 8.0f * scale, r.Y, std::max(1.0f, r.Width - 16.0f * scale), r.Height);
+    text(g, label, textArea, 14.5f * scale, fg, false, StringAlignmentNear);
 }
 
 inline void slider(HDC dc, int width, int height, unsigned opacity, bool focused,

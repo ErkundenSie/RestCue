@@ -51,6 +51,9 @@ int main() {
     const auto portable = root + L"\\portable\\RestCue.ini";
     const auto user = root + L"\\user\\settings.ini";
     SettingsStore store(portable, user);
+    const Settings defaults;
+    expect(defaults.workMinutes == 30 && defaults.restSeconds == 10 && defaults.opacity == 70,
+           "default durations are 30 minutes focus and 10 seconds rest");
     const Settings original{20, 300, 50}, updated{25, 90, 65};
     expect(same(store.load(), Settings{}), "missing files use defaults");
     auto result = store.save(original);

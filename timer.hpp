@@ -75,8 +75,8 @@ private:
     Phase savedPhase_ = Phase::Working;
     std::uint64_t deadline_ = 0;
     std::uint64_t savedRemaining_ = 0;
-    std::uint64_t workMs_ = 45 * 60 * 1000;
-    std::uint64_t restMs_ = 5 * 60 * 1000;
+    std::uint64_t workMs_ = 30 * 60 * 1000;
+    std::uint64_t restMs_ = 10 * 1000;
 };
 
 inline unsigned fadeAlpha(std::uint64_t elapsed, std::uint64_t remaining,
